@@ -1,0 +1,8 @@
+{
+  "name": "Catur Nusantara 3D",
+  "description": "Game catur 3D real-time dengan mode AI, multiplayer online, sistem rank trofi & title, animasi eliminasi 3D, dan efek suara realistis tiap bidak.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

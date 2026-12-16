@@ -1,0 +1,166 @@
+{
+  "entities": {
+    "PlayerProfile": {
+      "title": "PlayerProfile",
+      "description": "Persistent ranked chess player profile storing trophies, rank title, and win/loss/draw stats without PII.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "trophies": {
+          "type": "number"
+        },
+        "bestTrophies": {
+          "type": "number"
+        },
+        "wins": {
+          "type": "number"
+        },
+        "losses": {
+          "type": "number"
+        },
+        "draws": {
+          "type": "number"
+        },
+        "winStreak": {
+          "type": "number"
+        },
+        "rankId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 32
+        },
+        "rankTitle": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 48
+        },
+        "isPublic": {
+          "type": "boolean"
+        },
+        "isCreator": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "uid",
+        "displayName",
+        "trophies",
+        "bestTrophies",
+        "wins",
+        "losses",
+        "draws",
+        "winStreak",
+        "rankId",
+        "rankTitle",
+        "isPublic",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "MatchRecord": {
+      "title": "MatchRecord",
+      "description": "Completed chess match record owned by the player.",
+      "type": "object",
+      "properties": {
+        "matchId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "mode": {
+          "type": "string",
+          "enum": ["ai", "online"]
+        },
+        "opponentName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "opponentRankTitle": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 48
+        },
+        "playerColor": {
+          "type": "string",
+          "enum": ["w", "b"]
+        },
+        "result": {
+          "type": "string",
+          "enum": ["win", "loss", "draw"]
+        },
+        "reason": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 48
+        },
+        "trophyDelta": {
+          "type": "number"
+        },
+        "trophiesAfter": {
+          "type": "number"
+        },
+        "movesCount": {
+          "type": "number"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "matchId",
+        "ownerId",
+        "mode",
+        "opponentName",
+        "opponentRankTitle",
+        "playerColor",
+        "result",
+        "reason",
+        "trophyDelta",
+        "trophiesAfter",
+        "movesCount",
+        "createdAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/playerProfiles/{userId}": {
+      "schema": {
+        "$ref": "#/entities/PlayerProfile"
+      },
+      "description": "Public ranked chess profile & leaderboard stats keyed by user UID (no PII)."
+    },
+    "/matchHistory/{matchId}": {
+      "schema": {
+        "$ref": "#/entities/MatchRecord"
+      },
+      "description": "Player-owned match history records."
+    }
+  }
+}
