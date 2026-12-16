@@ -20,7 +20,7 @@ import type {
   PieceType,
   PlayerProfileData,
 } from '../game/types';
-import { CreatorBadge, PieceGlyphSvg, RankBadgeSvg } from './RankBadge';
+import { CreatorBadge, PieceGlyphSvg, PlayerAvatar, RankBadgeSvg } from './RankBadge';
 
 /* 1. Online Multiplayer Lobby Modal */
 export function OnlineLobbyModal({
@@ -410,7 +410,7 @@ export function RankLeaderboardModal({
                         <span className="w-6 text-center font-black text-sm tabular-nums text-[#f5c451]">
                           #{idx + 1}
                         </span>
-                        <RankBadgeSvg rank={r} size={34} />
+                        <PlayerAvatar photoUrl={p.photoUrl} rank={r} size={36} alt={p.displayName} />
                         <div className="min-w-0">
                           <div className="flex items-center gap-1.5 flex-wrap">
                             <span className="text-sm font-bold text-white truncate">

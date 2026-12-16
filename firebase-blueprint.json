@@ -16,6 +16,11 @@
           "minLength": 1,
           "maxLength": 40
         },
+        "photoUrl": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 512
+        },
         "trophies": {
           "type": "number"
         },
@@ -74,6 +79,32 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "PlayerAvatar": {
+      "title": "PlayerAvatar",
+      "description": "Compact compressed player avatar thumbnail (88x88 WebP/JPEG <= 20KB) stored separately from match progression docs.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "avatarUrl": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 20000
+        },
+        "isPublic": {
+          "type": "boolean"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "avatarUrl", "isPublic", "updatedAt"]
     },
     "MatchRecord": {
       "title": "MatchRecord",
@@ -155,6 +186,12 @@
         "$ref": "#/entities/PlayerProfile"
       },
       "description": "Public ranked chess profile & leaderboard stats keyed by user UID (no PII)."
+    },
+    "/playerAvatars/{userId}": {
+      "schema": {
+        "$ref": "#/entities/PlayerAvatar"
+      },
+      "description": "Compressed custom avatar thumbnails keyed by user UID."
     },
     "/matchHistory/{matchId}": {
       "schema": {

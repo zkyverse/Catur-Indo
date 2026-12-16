@@ -129,3 +129,47 @@ test('isCreatorEmail strictly recognizes creator Gmail case-insensitively', () =
   assert.equal(isCreatorEmail('other@gmail.com'), false);
   assert.equal(isCreatorEmail(null), false);
 });
+
+test('chessAI plays varied classical openings instead of static knight template', () => {
+  const afterE4 = new Chess();
+  afterE4.move('e4');
+  const fen = afterE4.fen();
+
+  const replyLow = selectAIMove(fen, 'grandmaster', () => 0.1);
+  const replyMid = selectAIMove(fen, 'grandmaster', () => 0.45);
+  const replyHigh = selectAIMove(fen, 'grandmaster', () => 0.7);
+
+  assert.ok(replyLow && replyMid && replyHigh);
+  assert.equal(replyLow.to, 'c5');
+  assert.equal(replyMid.to, 'e5');
+  assert.equal(replyHigh.to, 'e6');
+});
+
+test('Master AI (grandmaster) finds mate-in-2 combination', () => {
+  // Mate in 2 for White: 1. Qxf7+ Kxf7 (or Kh8) -> 1. Qxf7+ Kh8 2. Qf8# / 1... Kxf7 (defended by Bc4 -> checkmate!)
+  // Simpler forced mate-in-2: White Qa6, Rc1, Black Ka8, pawns a7/b7 -> 1. Qc6! bxc6 2. Rxc6 (no, let's use classic Legal/Anastasia/back-rank mate in 2)
+  // Classic mate in 2: Black King g8, pawns f7/g7/h7 blocked? No: 1. Qg6+ Kh8 2. Qg7# with White Pawn on f6 (protected? Wait: White Queen g3, White Pawn f6, White King g1, Black King g8, Black Rook a8, Black pawns a7,b7,h7 -> 1. Qg7# is mate-in-1! Make it 1. Qh4 then 2. Qh7# or 1. Qa8+ Re8 2. Rxe8#)
+  // White: Qa4, Re1, Kg1; Black: Kg8, Re8, pawns f7,g7,h7 -> 1. Rxe8# is mate in 1.
+  // Forced mate-in-2: White Qa4, Re1, Rd1, Kg1; Black Kg8, Re8, Rf8, pawns f7,g7,h7 -> 1. Qxe8 Rxe8 2. Rxe8# !
+  const mateInTwoFen = '4rrk1/5ppp/8/8/Q7/8/5PPP/3RR1K1 w - - 0 1';
+  const mv = selectAIMove(mateInTwoFen, 'grandmaster', () => 0.5);
+  assert.ok(mv !== null);
+  assert.equal(mv.to, 'e8');
+
+  const sim = new Chess(mateInTwoFen);
+  sim.move(mv);
+  // Black must recapture on e8
+  sim.move('Rxe8');
+  const matingMove = selectAIMove(sim.fen(), 'grandmaster', () => 0.5);
+  assert.ok(matingMove !== null);
+  sim.move(matingMove);
+  assert.equal(sim.isCheckmate(), true);
+});
+
+test('Master AI (grandmaster) captures hanging queen and wins tactical material', () => {
+  // White Queen on d5 is completely undefended; Black to move must take it (Nxd5 or Qxd5)
+  const hangingQueenFen = 'r1bqk2r/pppp1ppp/2n2n2/3Q4/2B1P3/8/PPPP1PPP/RNB1K1NR b KQkq - 0 5';
+  const mv = selectAIMove(hangingQueenFen, 'grandmaster', () => 0.5);
+  assert.ok(mv !== null);
+  assert.equal(mv.to, 'd5');
+});

@@ -14,6 +14,7 @@ import {
 } from 'firebase/auth';
 import {
   collection,
+  deleteDoc,
   doc,
   getDoc,
   getDocFromServer,
@@ -187,6 +188,10 @@ export async function ensureCloudProfile(
   const path = `playerProfiles/${user.uid}`;
   const ref = doc(db, 'playerProfiles', user.uid);
   const shouldBeCreator = Boolean(user.emailVerified && isCreatorEmail(user.email));
+  const googlePhoto =
+    user.photoURL && user.photoURL.startsWith('https://') && user.photoURL.length <= 512
+      ? user.photoURL
+      : '';
   try {
     const snap = await getDoc(ref);
     if (snap.exists()) {
@@ -201,9 +206,25 @@ export async function ensureCloudProfile(
         });
         isCreator = true;
       }
+
+      let resolvedPhoto = typeof d.photoUrl === 'string' ? d.photoUrl : '';
+      if (resolvedPhoto === 'custom') {
+        try {
+          const avSnap = await getDoc(doc(db, 'playerAvatars', user.uid));
+          resolvedPhoto = avSnap.exists()
+            ? String(avSnap.data().avatarUrl || '')
+            : '';
+        } catch {
+          resolvedPhoto = '';
+        }
+      } else if (!resolvedPhoto && googlePhoto) {
+        resolvedPhoto = googlePhoto;
+      }
+
       return {
         uid: String(d.uid || user.uid),
         displayName: String(d.displayName || user.displayName || 'Pemain'),
+        photoUrl: resolvedPhoto || undefined,
         trophies,
         bestTrophies: Number(d.bestTrophies ?? trophies),
         wins: Number(d.wins ?? 0),
@@ -222,6 +243,7 @@ export async function ensureCloudProfile(
     await setDoc(ref, {
       uid: user.uid,
       displayName: cleanName,
+      photoUrl: googlePhoto,
       trophies: 0,
       bestTrophies: 0,
       wins: 0,
@@ -239,6 +261,7 @@ export async function ensureCloudProfile(
     return {
       uid: user.uid,
       displayName: cleanName,
+      photoUrl: googlePhoto || undefined,
       trophies: 0,
       bestTrophies: 0,
       wins: 0,
@@ -272,6 +295,49 @@ export async function updateCloudProfileDisplayName(
     return clean;
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function updateCloudProfilePhoto(
+  uid: string,
+  photoUrl: string,
+): Promise<string> {
+  const clean = photoUrl.trim();
+  const profilePath = `playerProfiles/${uid}`;
+  try {
+    if (!clean) {
+      await deleteDoc(doc(db, 'playerAvatars', uid)).catch(() => {});
+      await updateDoc(doc(db, 'playerProfiles', uid), {
+        photoUrl: '',
+        updatedAt: serverTimestamp(),
+      });
+      return '';
+    }
+
+    if (clean.startsWith('data:image/')) {
+      const safeDataUrl = clean.slice(0, 20000);
+      await setDoc(doc(db, 'playerAvatars', uid), {
+        uid,
+        avatarUrl: safeDataUrl,
+        isPublic: true,
+        updatedAt: serverTimestamp(),
+      });
+      await updateDoc(doc(db, 'playerProfiles', uid), {
+        photoUrl: 'custom',
+        updatedAt: serverTimestamp(),
+      });
+      return safeDataUrl;
+    }
+
+    const shortRef = clean.slice(0, 512);
+    await deleteDoc(doc(db, 'playerAvatars', uid)).catch(() => {});
+    await updateDoc(doc(db, 'playerProfiles', uid), {
+      photoUrl: shortRef,
+      updatedAt: serverTimestamp(),
+    });
+    return shortRef;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, profilePath);
   }
 }
 
@@ -332,9 +398,11 @@ export async function fetchLeaderboard(): Promise<PlayerProfileData[]> {
       const d = docSnap.data();
       const trophies = Number(d.trophies ?? 0);
       const rank = getRankForTrophies(trophies);
+      const rawPhoto = typeof d.photoUrl === 'string' ? d.photoUrl : '';
       return {
         uid: String(d.uid || docSnap.id),
         displayName: String(d.displayName || 'Pemain'),
+        photoUrl: rawPhoto && rawPhoto !== 'custom' ? rawPhoto : undefined,
         trophies,
         bestTrophies: Number(d.bestTrophies ?? trophies),
         wins: Number(d.wins ?? 0),

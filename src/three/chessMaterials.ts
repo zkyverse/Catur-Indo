@@ -143,10 +143,10 @@ export function createBoardCoordinateTexture(
 }
 
 export function createChessMaterials(maxAnisotropy: number): ChessMaterialsBundle {
-  const lightMap = createWoodOrMarbleTexture('#ece0c8', '#d5c1a0', '#f7f1e5', 256, 18);
+  const lightMap = createWoodOrMarbleTexture('#f0e4cc', '#d4be9b', '#faf5eb', 512, 22);
   lightMap.anisotropy = maxAnisotropy;
 
-  const darkMap = createWoodOrMarbleTexture('#3b2316', '#24140c', '#543522', 256, 26);
+  const darkMap = createWoodOrMarbleTexture('#3f2517', '#26150c', '#5b3925', 512, 30);
   darkMap.anisotropy = maxAnisotropy;
 
   const bumpMap = createMicroBumpTexture(128);

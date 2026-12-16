@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Chess, type Square } from 'chess.js';
 import {
+  Box,
   Camera,
   ChevronDown,
   ChevronUp,
   Flag,
+  Grid2x2,
   Handshake,
   Lightbulb,
   Pause,
@@ -13,8 +15,10 @@ import {
   VolumeX,
 } from 'lucide-react';
 import { ChessBoard3D } from './three/ChessBoard3D';
+import { ClassicBoard2D } from './components/ClassicBoard2D';
 import { chessAudio } from './audio/chessAudio';
-import { AI_PROFILES, findBestHintMove, selectAIMove } from './game/chessAI';
+import { AI_PROFILES, findBestHintMove } from './game/chessAI';
+import { selectAIMoveAsync } from './game/aiClient';
 import {
   computeCapturedMaterial,
   getGameOverDescription,
@@ -26,6 +30,7 @@ import {
 import { applyMatchOutcomeToProfile, getRankForTrophies } from './game/rankSystem';
 import type {
   AIDifficulty,
+  BoardViewMode,
   ExecutedMoveVisual,
   GameMode,
   GameShellState,
@@ -46,11 +51,13 @@ import {
   signOutUser,
   subscribeAuth,
   updateCloudProfileDisplayName,
+  updateCloudProfilePhoto,
 } from './services/firebaseService';
 import { multiplayerClient } from './services/multiplayerClient';
-import { CreatorBadge, PieceGlyphSvg, RankBadgeSvg } from './components/RankBadge';
+import { CreatorBadge, PieceGlyphSvg, PlayerAvatar } from './components/RankBadge';
 import { TitleOverlay } from './components/TitleOverlay';
 import { AuthModal } from './components/AuthModal';
+import { ProfilePhotoModal } from './components/ProfilePhotoModal';
 import {
   GameOverModal,
   OnlineLobbyModal,
@@ -61,6 +68,17 @@ import {
 
 const GUEST_STORAGE_KEY = 'catur_nusantara_guest_profile_v1';
 const HISTORY_STORAGE_KEY = 'catur_nusantara_guest_history_v1';
+const BOARD_VIEW_STORAGE_KEY = 'catur_nusantara_board_view_v1';
+
+function loadBoardView(): BoardViewMode {
+  try {
+    const saved = localStorage.getItem(BOARD_VIEW_STORAGE_KEY);
+    if (saved === '2d' || saved === '3d') return saved;
+  } catch {
+    // ignore
+  }
+  return '3d';
+}
 
 function loadGuestProfile(): PlayerProfileData {
   try {
@@ -80,6 +98,7 @@ function loadGuestProfile(): PlayerProfileData {
         winStreak: Number(parsed.winStreak ?? 0),
         rankId: rank.id,
         rankTitle: rank.title,
+        photoUrl: typeof parsed.photoUrl === 'string' ? parsed.photoUrl : undefined,
         isPublic: true,
       };
     }
@@ -149,6 +168,7 @@ export default function App() {
   });
   const [gameMode, setGameMode] = useState<GameMode>('ai');
   const [difficulty, setDifficulty] = useState<AIDifficulty>('menengah');
+  const [boardView, setBoardView] = useState<BoardViewMode>(loadBoardView);
   const [playerColor, setPlayerColor] = useState<PieceColor>('w');
   const [boardFlipped, setBoardFlipped] = useState(false);
   const [cameraResetSignal, setCameraResetSignal] = useState(0);
@@ -178,6 +198,7 @@ export default function App() {
   const [showOnlineLobby, setShowOnlineLobby] = useState(false);
   const [showRankModal, setShowRankModal] = useState(false);
   const [showAuthModal, setShowAuthModal] = useState(false);
+  const [showProfileModal, setShowProfileModal] = useState(false);
   const [pendingVerifyEmail, setPendingVerifyEmail] = useState<string | null>(null);
   const [matchOutcome, setMatchOutcome] = useState<MatchOutcomeSummary | null>(null);
 
@@ -190,6 +211,8 @@ export default function App() {
   const [drawOfferedFromOpp, setDrawOfferedFromOpp] = useState(false);
 
   const aiTimerRef = useRef<number | null>(null);
+  const bannerTimerRef = useRef<number | null>(null);
+  const aiNextColorRef = useRef<PieceColor>(Math.random() < 0.5 ? 'w' : 'b');
   const gameEndedRef = useRef(false);
 
   // Sync body dataset state for Game Shell & Verification
@@ -213,6 +236,14 @@ export default function App() {
       // ignore
     }
   }, [guestHistory]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(BOARD_VIEW_STORAGE_KEY, boardView);
+    } catch {
+      // ignore
+    }
+  }, [boardView]);
 
   // Firebase Auth Subscription (only unlock cloud profile after email verification)
   useEffect(() => {
@@ -256,6 +287,7 @@ export default function App() {
       rankId: activeProfile.rankId,
       rankTitle: activeProfile.rankTitle,
       isCreator: Boolean(activeProfile.isCreator),
+      photoUrl: activeProfile.photoUrl,
     });
   }, [
     activeProfile.uid,
@@ -264,6 +296,7 @@ export default function App() {
     activeProfile.rankId,
     activeProfile.rankTitle,
     activeProfile.isCreator,
+    activeProfile.photoUrl,
   ]);
 
   // Finalize match outcome & update Trophy / Rank Title
@@ -365,6 +398,10 @@ export default function App() {
   // Apply a move (from local player, AI, or WebSocket server) and trigger audio + 3D animation
   const applyVisualAndAudioForMove = useCallback(
     (visual: ExecutedMoveVisual) => {
+      if (bannerTimerRef.current) {
+        clearTimeout(bannerTimerRef.current);
+        bannerTimerRef.current = null;
+      }
       if (visual.captured) {
         chessAudio.playCapture(visual.piece, visual.captured);
       } else {
@@ -388,21 +425,27 @@ export default function App() {
     [],
   );
 
-  // Start AI Game
+  // Start AI Game (alternates White/Black starting color automatically)
   const startAIMatch = useCallback(
     (chosenDifficulty: AIDifficulty = difficulty, fromUserGesture: boolean = true) => {
       if (fromUserGesture) {
         chessAudio.unlock();
       }
       if (aiTimerRef.current) clearTimeout(aiTimerRef.current);
+      if (bannerTimerRef.current) clearTimeout(bannerTimerRef.current);
       gameEndedRef.current = false;
+
+      const chosenColor: PieceColor = fromUserGesture ? aiNextColorRef.current : 'w';
+      if (fromUserGesture) {
+        aiNextColorRef.current = chosenColor === 'w' ? 'b' : 'w';
+      }
 
       const fresh = new Chess();
       chessRef.current = fresh;
       setGameMode('ai');
       setDifficulty(chosenDifficulty);
-      setPlayerColor('w');
-      setBoardFlipped(false);
+      setPlayerColor(chosenColor);
+      setBoardFlipped(chosenColor === 'b');
       setFen(fresh.fen());
       setSelectedSquare(null);
       setLegalTargets([]);
@@ -412,7 +455,15 @@ export default function App() {
       setPendingPromotion(null);
       setMatchOutcome(null);
       setAiThinking(false);
-      setStatusBanner('');
+      setStatusBanner(
+        chosenColor === 'w'
+          ? 'Anda Main Putih (Jalan Dulu)'
+          : 'Anda Main Hitam (AI Jalan Dulu)',
+      );
+      bannerTimerRef.current = window.setTimeout(() => {
+        setStatusBanner('');
+        bannerTimerRef.current = null;
+      }, 2600);
       setWhiteTimeMs(10 * 60 * 1000);
       setBlackTimeMs(10 * 60 * 1000);
       setShowOnlineLobby(false);
@@ -511,7 +562,7 @@ export default function App() {
     return unsub;
   }, [applyVisualAndAudioForMove]);
 
-  // Execute AI Move when it's Black's turn in AI mode
+  // Execute AI Move asynchronously via Web Worker so 3D/2D animations stay 60fps
   useEffect(() => {
     if (
       shellState !== 'playing' ||
@@ -522,41 +573,52 @@ export default function App() {
       return;
     }
 
+    let cancelled = false;
     setAiThinking(true);
-    const baseDelayMs =
+    const minWaitMs =
       difficulty === 'pemula'
-        ? 900
+        ? 750
         : difficulty === 'menengah'
-          ? 1150
+          ? 850
           : difficulty === 'mahir'
-            ? 1350
-            : 1500;
-    const thinkDelayMs = Math.round(baseDelayMs + Math.random() * 650);
+            ? 750
+            : 650;
+    const targetReadyAt = performance.now() + minWaitMs + Math.random() * 250;
+    const targetFen = chessRef.current.fen();
 
-    aiTimerRef.current = window.setTimeout(() => {
-      if (gameEndedRef.current) return;
-      const c = chessRef.current;
-      const aiChoice = selectAIMove(c.fen(), difficulty);
-      setAiThinking(false);
-      if (!aiChoice) return;
+    void selectAIMoveAsync(targetFen, difficulty).then((aiChoice) => {
+      if (cancelled || gameEndedRef.current) return;
+      const remaining = Math.max(0, targetReadyAt - performance.now());
 
-      const move = c.move({
-        from: aiChoice.from,
-        to: aiChoice.to,
-        promotion: (aiChoice.promotion as 'q' | 'r' | 'b' | 'n') || 'q',
-      });
-      const visual = moveResultToVisual(move, c);
-      applyVisualAndAudioForMove(visual);
+      aiTimerRef.current = window.setTimeout(() => {
+        if (cancelled || gameEndedRef.current) return;
+        const c = chessRef.current;
+        if (c.fen() !== targetFen) {
+          setAiThinking(false);
+          return;
+        }
+        setAiThinking(false);
+        if (!aiChoice) return;
 
-      const over = getGameOverDescription(c);
-      if (over.isOver && over.winner) {
-        setTimeout(() => {
-          void finalizeMatchRef.current(over.winner!, over.reason);
-        }, 520);
-      }
-    }, thinkDelayMs);
+        const move = c.move({
+          from: aiChoice.from,
+          to: aiChoice.to,
+          promotion: (aiChoice.promotion as 'q' | 'r' | 'b' | 'n') || 'q',
+        });
+        const visual = moveResultToVisual(move, c);
+        applyVisualAndAudioForMove(visual);
+
+        const over = getGameOverDescription(c);
+        if (over.isOver && over.winner) {
+          setTimeout(() => {
+            void finalizeMatchRef.current(over.winner!, over.reason);
+          }, 520);
+        }
+      }, remaining);
+    });
 
     return () => {
+      cancelled = true;
       if (aiTimerRef.current) {
         clearTimeout(aiTimerRef.current);
         aiTimerRef.current = null;
@@ -696,7 +758,13 @@ export default function App() {
         return;
       }
 
-      if (shellState === 'title' && !showOnlineLobby && !showRankModal) {
+      if (
+        shellState === 'title' &&
+        !showOnlineLobby &&
+        !showRankModal &&
+        !showProfileModal &&
+        !showAuthModal
+      ) {
         if (e.key === 'Enter' || e.key === ' ') {
           e.preventDefault();
           startAIMatch();
@@ -726,7 +794,14 @@ export default function App() {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [shellState, showOnlineLobby, showRankModal, startAIMatch]);
+  }, [
+    shellState,
+    showOnlineLobby,
+    showRankModal,
+    showProfileModal,
+    showAuthModal,
+    startAIMatch,
+  ]);
 
   const handleToggleMute = useCallback(() => {
     setMuted((prev) => {
@@ -745,6 +820,42 @@ export default function App() {
         setCloudProfile((prev) => (prev ? { ...prev, displayName: saved } : prev));
       } else {
         setGuestProfile((prev) => ({ ...prev, displayName: clean }));
+      }
+    },
+    [isSignedIn, cloudProfile],
+  );
+
+  const handleSaveProfile = useCallback(
+    async (updates: { displayName?: string; photoUrl?: string }) => {
+      const cleanName =
+        typeof updates.displayName === 'string'
+          ? updates.displayName.trim().slice(0, 24)
+          : undefined;
+      const nextPhoto =
+        updates.photoUrl !== undefined
+          ? updates.photoUrl.trim() || undefined
+          : undefined;
+
+      if (isSignedIn && cloudProfile) {
+        let savedName = cloudProfile.displayName;
+        let savedPhoto = cloudProfile.photoUrl;
+        if (cleanName && cleanName.length >= 2 && cleanName !== cloudProfile.displayName) {
+          savedName = await updateCloudProfileDisplayName(cloudProfile.uid, cleanName);
+        }
+        if (updates.photoUrl !== undefined && nextPhoto !== cloudProfile.photoUrl) {
+          savedPhoto =
+            (await updateCloudProfilePhoto(cloudProfile.uid, nextPhoto || '')) ||
+            undefined;
+        }
+        setCloudProfile((prev) =>
+          prev ? { ...prev, displayName: savedName, photoUrl: savedPhoto } : prev,
+        );
+      } else {
+        setGuestProfile((prev) => ({
+          ...prev,
+          ...(cleanName && cleanName.length >= 2 ? { displayName: cleanName } : {}),
+          ...(updates.photoUrl !== undefined ? { photoUrl: nextPhoto } : {}),
+        }));
       }
     },
     [isSignedIn, cloudProfile],
@@ -792,6 +903,10 @@ export default function App() {
       multiplayerClient.leaveRoom();
     }
     if (aiTimerRef.current) clearTimeout(aiTimerRef.current);
+    if (bannerTimerRef.current) {
+      clearTimeout(bannerTimerRef.current);
+      bannerTimerRef.current = null;
+    }
     gameEndedRef.current = false;
     const fresh = new Chess();
     chessRef.current = fresh;
@@ -827,6 +942,7 @@ export default function App() {
         trophies: onlineOpponent.trophies,
         rank: getRankForTrophies(onlineOpponent.trophies),
         isCreator: Boolean(onlineOpponent.isCreator),
+        photoUrl: onlineOpponent.photoUrl,
       };
     }
     const ai = AI_PROFILES[difficulty];
@@ -835,6 +951,7 @@ export default function App() {
       trophies: ai.trophies,
       rank: getRankForTrophies(ai.trophies),
       isCreator: false,
+      photoUrl: undefined as string | undefined,
     };
   }, [gameMode, onlineOpponent, difficulty]);
 
@@ -847,23 +964,39 @@ export default function App() {
   const playerAdvantage =
     playerColor === 'w' ? capturedInfo.advantageWhite : -capturedInfo.advantageWhite;
 
+  const show2DBoard = shellState !== 'title' && boardView === '2d';
+
   return (
-    <main className="relative w-screen h-screen overflow-hidden bg-[#0d1017]">
-      {/* Isolated Full-Viewport 3D WebGL Canvas */}
-      <ChessBoard3D
-        fen={fen}
-        selectedSquare={selectedSquare}
-        legalTargets={legalTargets}
-        lastMove={lastMove}
-        lastExecutedMove={lastExecutedMove}
-        hintMove={hintMove}
-        checkedKingSquare={checkedKingSquare}
-        playerColor={playerColor}
-        boardFlipped={boardFlipped}
-        shellState={shellState}
-        cameraResetSignal={cameraResetSignal}
-        onSquareClick={handleSquareClick}
-      />
+    <main className="relative w-screen h-screen overflow-hidden bg-[#0a0e18]">
+      {/* Board Renderer: 3D WebGL Arena OR Classic 2D Board */}
+      {!show2DBoard ? (
+        <ChessBoard3D
+          fen={fen}
+          selectedSquare={selectedSquare}
+          legalTargets={legalTargets}
+          lastMove={lastMove}
+          lastExecutedMove={lastExecutedMove}
+          hintMove={hintMove}
+          checkedKingSquare={checkedKingSquare}
+          playerColor={playerColor}
+          boardFlipped={boardFlipped}
+          shellState={shellState}
+          cameraResetSignal={cameraResetSignal}
+          onSquareClick={handleSquareClick}
+        />
+      ) : (
+        <ClassicBoard2D
+          fen={fen}
+          selectedSquare={selectedSquare}
+          legalTargets={legalTargets}
+          lastMove={lastMove}
+          lastExecutedMove={lastExecutedMove}
+          hintMove={hintMove}
+          checkedKingSquare={checkedKingSquare}
+          boardFlipped={boardFlipped}
+          onSquareClick={handleSquareClick}
+        />
+      )}
 
       {/* Title Screen Shell */}
       {shellState === 'title' && (
@@ -873,14 +1006,17 @@ export default function App() {
           pendingVerifyEmail={pendingVerifyEmail}
           authLoading={authLoading}
           difficulty={difficulty}
+          boardView={boardView}
           muted={muted}
           onSelectDifficulty={setDifficulty}
+          onChangeBoardView={setBoardView}
           onStartAI={() => startAIMatch(difficulty)}
           onOpenOnlineLobby={() => {
             setLobbyError('');
             setShowOnlineLobby(true);
           }}
           onOpenRankModal={handleOpenRankModal}
+          onOpenProfileModal={() => setShowProfileModal(true)}
           onToggleMute={handleToggleMute}
           onOpenAuthModal={() => setShowAuthModal(true)}
           onSignOut={() => {
@@ -902,13 +1038,21 @@ export default function App() {
             <div
               className={`pointer-events-auto flex items-center justify-between sm:justify-start gap-1.5 sm:gap-2.5 px-2 sm:px-3 py-1.5 sm:py-2 rounded-xl border transition-colors min-w-0 ${
                 turn !== playerColor
-                  ? 'border-[#f5c451] shadow-lg'
-                  : 'border-white/15'
+                  ? 'border-[#fbbf24] shadow-[0_0_20px_rgba(245,196,81,0.3)]'
+                  : 'border-[#f5c451]/25'
               }`}
-              style={{ backgroundColor: 'rgba(17, 21, 29, 0.90)' }}
+              style={{
+                background:
+                  'linear-gradient(135deg, rgba(20, 27, 46, 0.94) 0%, rgba(10, 14, 24, 0.95) 100%)',
+              }}
             >
               <div className="flex items-center gap-1.5 sm:gap-2 min-w-0">
-                <RankBadgeSvg rank={opponentMeta.rank} size={28} />
+                <PlayerAvatar
+                  photoUrl={opponentMeta.photoUrl}
+                  rank={opponentMeta.rank}
+                  size={30}
+                  alt={opponentMeta.name}
+                />
                 <div className="min-w-0">
                   <div className="flex items-center gap-1 flex-wrap">
                     <span className="text-[11px] sm:text-sm font-bold text-white truncate max-w-[75px] sm:max-w-[160px]">
@@ -953,8 +1097,11 @@ export default function App() {
 
             {/* Center Status Badge (Skak / Turn) */}
             <div
-              className="hidden sm:flex items-center gap-2 px-3.5 py-2 rounded-xl border border-[#d4a652]/35 text-xs font-bold tracking-wide"
-              style={{ backgroundColor: 'rgba(17, 21, 29, 0.90)' }}
+              className="hidden sm:flex items-center gap-2 px-3.5 py-2 rounded-xl border border-[#f5c451]/45 text-xs font-bold tracking-wide shadow-lg"
+              style={{
+                background:
+                  'linear-gradient(135deg, rgba(20, 27, 46, 0.94) 0%, rgba(10, 14, 24, 0.95) 100%)',
+              }}
             >
               <span
                 className="w-2.5 h-2.5 rounded-full border border-[#d4a652]"
@@ -975,10 +1122,13 @@ export default function App() {
             <div
               className={`pointer-events-auto flex items-center justify-between sm:justify-end gap-1.5 sm:gap-2.5 px-2 sm:px-3 py-1.5 sm:py-2 rounded-xl border transition-colors min-w-0 ${
                 turn === playerColor
-                  ? 'border-[#34d399] shadow-lg'
-                  : 'border-white/15'
+                  ? 'border-[#34d399] shadow-[0_0_20px_rgba(52,211,153,0.28)]'
+                  : 'border-[#f5c451]/25'
               }`}
-              style={{ backgroundColor: 'rgba(17, 21, 29, 0.90)' }}
+              style={{
+                background:
+                  'linear-gradient(135deg, rgba(20, 27, 46, 0.94) 0%, rgba(10, 14, 24, 0.95) 100%)',
+              }}
             >
               <div
                 className={`px-1.5 sm:px-2 py-0.5 sm:py-1 rounded-lg font-mono text-[11px] sm:text-sm font-bold tabular-nums shrink-0 ${
@@ -1026,7 +1176,12 @@ export default function App() {
                     </span>
                   </div>
                 </div>
-                <RankBadgeSvg rank={playerRank} size={24} />
+                <PlayerAvatar
+                  photoUrl={activeProfile.photoUrl}
+                  rank={playerRank}
+                  size={28}
+                  alt={activeProfile.displayName}
+                />
               </div>
             </div>
           </div>
@@ -1097,24 +1252,58 @@ export default function App() {
 
             {!dockCollapsed && (
               <div
-                className="pointer-events-auto flex flex-wrap items-center justify-center gap-1.5 sm:gap-2 px-2.5 py-2 rounded-2xl border border-[#d4a652]/35 shadow-2xl max-w-[96vw]"
-                style={{ backgroundColor: 'rgba(17, 21, 29, 0.92)' }}
+                className="pointer-events-auto flex flex-wrap items-center justify-center gap-1.5 sm:gap-2 px-2.5 py-2 rounded-2xl border border-[#f5c451]/45 shadow-[0_14px_40px_rgba(0,0,0,0.8)] max-w-[96vw]"
+                style={{
+                  background:
+                    'linear-gradient(135deg, rgba(20, 27, 46, 0.95) 0%, rgba(10, 14, 24, 0.96) 100%)',
+                }}
               >
                 <button
                   type="button"
-                  onClick={() => setCameraResetSignal((c) => c + 1)}
-                  aria-label="Reset Kamera"
-                  className="min-h-[40px] px-2.5 sm:px-3 rounded-xl bg-[#1b2230] hover:bg-[#263044] text-xs font-semibold text-[#e2e8f0] flex items-center gap-1.5 cursor-pointer"
+                  onClick={() =>
+                    setBoardView((prev) => (prev === '3d' ? '2d' : '3d'))
+                  }
+                  aria-label={
+                    boardView === '3d'
+                      ? 'Ubah ke Tampilan 2D Klasik'
+                      : 'Ubah ke Tampilan 3D Arena'
+                  }
+                  className={`min-h-[40px] px-2.5 sm:px-3 rounded-xl text-xs font-bold flex items-center gap-1.5 cursor-pointer border transition-colors ${
+                    boardView === '2d'
+                      ? 'bg-[#d97706]/25 border-[#fbbf24]/70 text-[#fde68a]'
+                      : 'bg-[#151e30] hover:bg-[#1e2a42] border-[#38bdf8]/45 text-[#bae6fd]'
+                  }`}
                 >
-                  <Camera className="w-4 h-4 text-[#f5c451]" />
-                  <span className="hidden sm:inline">Kamera</span>
+                  {boardView === '3d' ? (
+                    <>
+                      <Grid2x2 className="w-4 h-4 text-[#fbbf24]" />
+                      <span>2D Klasik</span>
+                    </>
+                  ) : (
+                    <>
+                      <Box className="w-4 h-4 text-[#38bdf8]" />
+                      <span>3D Arena</span>
+                    </>
+                  )}
                 </button>
+
+                {boardView === '3d' && (
+                  <button
+                    type="button"
+                    onClick={() => setCameraResetSignal((c) => c + 1)}
+                    aria-label="Reset Kamera"
+                    className="min-h-[40px] px-2.5 sm:px-3 rounded-xl bg-[#192236] hover:bg-[#23304b] border border-white/10 text-xs font-semibold text-[#e2e8f0] flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <Camera className="w-4 h-4 text-[#fbbf24]" />
+                    <span className="hidden sm:inline">Kamera</span>
+                  </button>
+                )}
 
                 <button
                   type="button"
                   onClick={() => setBoardFlipped((f) => !f)}
                   aria-label="Putar Papan"
-                  className="min-h-[40px] px-2.5 sm:px-3 rounded-xl bg-[#1b2230] hover:bg-[#263044] text-xs font-semibold text-[#e2e8f0] flex items-center gap-1.5 cursor-pointer"
+                  className="min-h-[40px] px-2.5 sm:px-3 rounded-xl bg-[#192236] hover:bg-[#23304b] border border-white/10 text-xs font-semibold text-[#e2e8f0] flex items-center gap-1.5 cursor-pointer"
                 >
                   <RefreshCw className="w-4 h-4 text-[#38bdf8]" />
                   <span className="hidden sm:inline">Putar</span>
@@ -1260,6 +1449,16 @@ export default function App() {
         }}
         onClose={() => setShowAuthModal(false)}
       />
+
+      {/* Profile Photo & Nickname Customization Modal */}
+      {showProfileModal && (
+        <ProfilePhotoModal
+          isOpen={showProfileModal}
+          profile={activeProfile}
+          onSaveProfile={handleSaveProfile}
+          onClose={() => setShowProfileModal(false)}
+        />
+      )}
 
       {/* Pawn Promotion Modal */}
       {pendingPromotion && (

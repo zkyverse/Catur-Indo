@@ -163,13 +163,13 @@ export const ChessBoard3D = memo(function ChessBoard3D(props: ChessBoard3DProps)
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = 1.12;
     renderer.setPixelRatio(
-      isSoftwareGl
-        ? 1
-        : Math.min(window.devicePixelRatio || 1, isMobileDevice ? 1.5 : 2),
+      isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, 2),
     );
     renderer.setSize(width, height);
     renderer.shadowMap.enabled = !isSoftwareGl;
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    renderer.shadowMap.autoUpdate = false;
+    renderer.shadowMap.needsUpdate = true;
     renderer.domElement.style.display = 'block';
     renderer.domElement.style.width = '100%';
     renderer.domElement.style.height = '100%';
@@ -234,10 +234,10 @@ export const ChessBoard3D = memo(function ChessBoard3D(props: ChessBoard3DProps)
     const hemiLight = new THREE.HemisphereLight(0x8db9ea, 0x221710, 0.55);
     scene.add(hemiLight);
 
-    const keyLight = new THREE.DirectionalLight(0xfff0d4, 1.25);
+    const keyLight = new THREE.DirectionalLight(0xfff0d4, 1.28);
     keyLight.position.set(6.5, 11.5, 6.5);
     keyLight.castShadow = !isSoftwareGl;
-    const shadowSize = isMobileDevice ? 512 : 1024;
+    const shadowSize = isSoftwareGl ? 512 : 1024;
     keyLight.shadow.mapSize.set(shadowSize, shadowSize);
     keyLight.shadow.camera.near = 2;
     keyLight.shadow.camera.far = 28;
@@ -249,26 +249,21 @@ export const ChessBoard3D = memo(function ChessBoard3D(props: ChessBoard3DProps)
     keyLight.shadow.normalBias = 0.02;
     scene.add(keyLight);
 
-    const rimLight = new THREE.DirectionalLight(0xa5c9ff, 0.75);
+    const rimLight = new THREE.DirectionalLight(0xa5c9ff, 0.8);
     rimLight.position.set(-7, 6, -7);
     scene.add(rimLight);
 
     // 3. Materials & Shared Piece Geometries
-    const maxAniso = isSoftwareGl ? 1 : Math.min(4, renderer.capabilities.getMaxAnisotropy());
+    const maxAniso = isSoftwareGl ? 1 : Math.min(8, renderer.capabilities.getMaxAnisotropy());
     const materials = createChessMaterials(maxAniso);
-    const pieceCache = new PieceGeometryCache(isSoftwareGl || isMobileDevice);
+    const pieceCache = new PieceGeometryCache(isSoftwareGl);
 
     // 4. Arena Table Plinth & Chess Board Construction
     const boardGroup = new THREE.Group();
     scene.add(boardGroup);
 
     // Ground arena table disc so board is grounded in an atmospheric hall
-    const arenaFloorGeo = new THREE.CylinderGeometry(
-      18,
-      19,
-      0.4,
-      isMobileDevice ? 32 : 48,
-    );
+    const arenaFloorGeo = new THREE.CylinderGeometry(18, 19, 0.4, 48);
     const arenaFloor = new THREE.Mesh(arenaFloorGeo, materials.pedestalStone);
     arenaFloor.position.y = -0.55;
     arenaFloor.receiveShadow = true;
@@ -319,9 +314,9 @@ export const ChessBoard3D = memo(function ChessBoard3D(props: ChessBoard3DProps)
       polygonOffsetUnits: -1,
     });
     const lastMoveMat = new THREE.MeshBasicMaterial({
-      color: 0xd97706,
+      color: 0xf59e0b,
       transparent: true,
-      opacity: 0.3,
+      opacity: 0.44,
       depthWrite: false,
       polygonOffset: true,
       polygonOffsetFactor: -1,
@@ -566,6 +561,7 @@ export const ChessBoard3D = memo(function ChessBoard3D(props: ChessBoard3DProps)
         }
       }
       lastSyncedFen = fen;
+      renderer.shadowMap.needsUpdate = true;
     };
 
     const applyMoveVisual = (mv: ExecutedMoveVisual) => {
@@ -830,9 +826,7 @@ export const ChessBoard3D = memo(function ChessBoard3D(props: ChessBoard3DProps)
       camera.fov = aspect < 0.85 ? 50 : 42;
       camera.updateProjectionMatrix();
       renderer.setPixelRatio(
-        isSoftwareGl
-          ? 1
-          : Math.min(window.devicePixelRatio || 1, isMobileDevice ? 1.5 : 2),
+        isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, 2),
       );
       renderer.setSize(w, h);
       if (propsRef.current.shellState !== 'title') {
@@ -933,8 +927,10 @@ export const ChessBoard3D = memo(function ChessBoard3D(props: ChessBoard3DProps)
       }
 
       // Update moving pieces
+      let anyShadowMoved = dyingPieces.length > 0;
       for (let i = 0; i < activePieces.length; i++) {
         const p = activePieces[i];
+        if (p.isAnimating) anyShadowMoved = true;
         if (p.isAnimating && simDt > 0) {
           p.animT = Math.min(1, p.animT + simDt / p.animDuration);
           const ease =
@@ -1082,6 +1078,10 @@ export const ChessBoard3D = memo(function ChessBoard3D(props: ChessBoard3DProps)
         camera.position.x += shakeX;
         camera.position.y += shakeY;
         cameraTrauma = Math.max(0, cameraTrauma - dt * 1.9);
+      }
+
+      if (anyShadowMoved) {
+        renderer.shadowMap.needsUpdate = true;
       }
 
       renderer.render(scene, camera);

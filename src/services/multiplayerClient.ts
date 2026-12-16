@@ -47,6 +47,7 @@ export class MultiplayerClient {
   private lastIdentity: {
     playerId: string;
     name: string;
+    photoUrl?: string;
     trophies: number;
     rankId: string;
     rankTitle: string;
@@ -118,6 +119,7 @@ export class MultiplayerClient {
   public identify(identity: {
     playerId: string;
     name: string;
+    photoUrl?: string;
     trophies: number;
     rankId: string;
     rankTitle: string;

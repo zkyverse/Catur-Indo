@@ -20,6 +20,7 @@ interface PlayerConnection {
   ws: WebSocket;
   playerId: string;
   name: string;
+  photoUrl?: string;
   trophies: number;
   rankId: string;
   rankTitle: string;
@@ -30,6 +31,7 @@ interface PlayerConnection {
 interface RoomPlayer {
   playerId: string;
   name: string;
+  photoUrl?: string;
   trophies: number;
   rankId: string;
   rankTitle: string;
@@ -148,6 +150,7 @@ function startRoomMatch(room: ChessRoom): void {
     opponent: {
       id: bInfo.playerId,
       name: bInfo.name,
+      photoUrl: bInfo.photoUrl,
       trophies: bInfo.trophies,
       rankId: bInfo.rankId,
       rankTitle: bInfo.rankTitle,
@@ -166,6 +169,7 @@ function startRoomMatch(room: ChessRoom): void {
     opponent: {
       id: wInfo.playerId,
       name: wInfo.name,
+      photoUrl: wInfo.photoUrl,
       trophies: wInfo.trophies,
       rankId: wInfo.rankId,
       rankTitle: wInfo.rankTitle,
@@ -209,6 +213,7 @@ function tryMatchmake(): void {
       white: {
         playerId: whiteConn.playerId,
         name: whiteConn.name,
+        photoUrl: whiteConn.photoUrl,
         trophies: whiteConn.trophies,
         rankId: whiteConn.rankId,
         rankTitle: whiteConn.rankTitle,
@@ -220,6 +225,7 @@ function tryMatchmake(): void {
       black: {
         playerId: blackConn.playerId,
         name: blackConn.name,
+        photoUrl: blackConn.photoUrl,
         trophies: blackConn.trophies,
         rankId: blackConn.rankId,
         rankTitle: blackConn.rankTitle,
@@ -368,6 +374,10 @@ async function startServer() {
         if (typeof msg.rankId === 'string') conn.rankId = msg.rankId.slice(0, 32);
         if (typeof msg.rankTitle === 'string') conn.rankTitle = msg.rankTitle.slice(0, 48);
         if (typeof msg.isCreator === 'boolean') conn.isCreator = msg.isCreator;
+        if (typeof msg.photoUrl === 'string') {
+          const p = msg.photoUrl.trim();
+          conn.photoUrl = p.length <= 20000 ? p : undefined;
+        }
         return;
       }
 
@@ -397,6 +407,7 @@ async function startServer() {
           white: {
             playerId: conn.playerId,
             name: conn.name,
+            photoUrl: conn.photoUrl,
             trophies: conn.trophies,
             rankId: conn.rankId,
             rankTitle: conn.rankTitle,
@@ -425,23 +436,25 @@ async function startServer() {
           .trim()
           .toUpperCase();
         const room = rooms.get(code);
-        if (!room || room.status !== 'waiting' || room.black !== null) {
+        if (!room || room.status !== 'waiting' || room.black !== null || !room.white) {
           sendJson(ws, {
             type: 'room_error',
             message: 'Kode room tidak ditemukan atau sudah penuh.',
           });
           return;
         }
-        if (room.white?.playerId === conn.playerId) {
+        if (room.white.playerId === conn.playerId) {
           sendJson(ws, {
             type: 'room_error',
             message: 'Tidak bisa bergabung ke room sendiri.',
           });
           return;
         }
-        room.black = {
+        const hostPlayer = room.white;
+        const guestPlayer: RoomPlayer = {
           playerId: conn.playerId,
           name: conn.name,
+          photoUrl: conn.photoUrl,
           trophies: conn.trophies,
           rankId: conn.rankId,
           rankTitle: conn.rankTitle,
@@ -450,6 +463,14 @@ async function startServer() {
           ws,
           disconnectTimer: null,
         };
+        if (Math.random() < 0.5) {
+          hostPlayer.color = 'b';
+          guestPlayer.color = 'w';
+          room.white = guestPlayer;
+          room.black = hostPlayer;
+        } else {
+          room.black = guestPlayer;
+        }
         conn.roomId = room.roomId;
         startRoomMatch(room);
         return;

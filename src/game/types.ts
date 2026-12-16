@@ -2,6 +2,7 @@ export type PieceType = 'p' | 'n' | 'b' | 'r' | 'q' | 'k';
 export type PieceColor = 'w' | 'b';
 export type AIDifficulty = 'pemula' | 'menengah' | 'mahir' | 'grandmaster';
 export type GameMode = 'ai' | 'online';
+export type BoardViewMode = '3d' | '2d';
 export type GameShellState = 'title' | 'playing' | 'paused' | 'gameover';
 export type MatchResultType = 'win' | 'loss' | 'draw';
 
@@ -20,6 +21,7 @@ export interface RankTier {
 export interface PlayerProfileData {
   uid: string;
   displayName: string;
+  photoUrl?: string;
   trophies: number;
   bestTrophies: number;
   wins: number;
@@ -91,6 +93,7 @@ export interface MatchOutcomeSummary {
 export interface OnlinePlayerInfo {
   id: string;
   name: string;
+  photoUrl?: string;
   trophies: number;
   rankTitle: string;
   rankId: string;
